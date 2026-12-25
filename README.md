@@ -1,5 +1,7 @@
 # WinTools
 
+[下载最新版 WinTools.exe](https://github.com/dingshaohuax/win-tools/releases/latest/download/WinTools.exe) · [查看所有版本](https://github.com/dingshaohuax/win-tools/releases)
+
 用 Rust 编写的 Windows 桌面工具箱。双击 `dist\WinTools.exe` 运行，启动时只读取设置。发布版面向 64 位 Windows 10 及 Windows 11，使用 Windows 原生窗口，图标和插画均已内嵌。
 
 ![工具箱首页，显示可管理的软件入口数量](docs/home.png)
@@ -58,3 +60,15 @@ cargo build --release --locked
 ```
 
 构建输出为 `target\release\win-tools.exe`，可单独复制运行。注册表集成测试在独立进程中将 HKCU 和 HKLM 映射到临时测试键，核验映射后才进行写入，结束时清理测试数据。渲染测试可通过环境变量 `WIN_TOOLS_PREVIEWS` 指定已有目录，输出各页面在不同缩放比例下的预览图。
+
+## 发布新版本
+
+先更新 `Cargo.toml` 的版本号并运行 `cargo check` 同步 `Cargo.lock`。将改动提交并推送到 `main` 后，在要发布的提交上创建并推送标签。
+
+```powershell
+$version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+git tag -a "v$version" -m "WinTools v$version"
+git push origin "refs/tags/v$version"
+```
+
+[发布工作流](https://github.com/dingshaohuax/win-tools/actions/workflows/release.yml)仅由推送 `v` 开头的标签触发。它会核对标签与项目版本，在 Windows x64 上运行测试、编译并校验 EXE 版本。全部通过后，GitHub Release 会提供可直接下载的 `WinTools.exe`。

@@ -1,0 +1,77 @@
+name: Release WinTools
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  build:
+    name: Test and build Windows x64
+    if: github.event.deleted == false
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up stable Rust
+        run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
+
+      - name: Check tag against Cargo.toml
+        run: |
+          $metadata = cargo +stable metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object { $_.name -eq 'win-tools' }).version
+          if (!$version -or $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Expected tag v$version, got $env:GITHUB_REF_NAME"
+          }
+
+      - name: Run tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo +stable test --release --locked --all-targets
+
+      - name: Build release
+        run: cargo +stable build --release --locked
+
+      - name: Verify executable version
+        run: |
+          $exe = Get-Item -LiteralPath 'target/release/win-tools.exe'
+          if ("v$($exe.VersionInfo.FileVersion)" -cne $env:GITHUB_REF_NAME) {
+            throw "Executable version does not match $env:GITHUB_REF_NAME"
+          }
+          Copy-Item -LiteralPath $exe.FullName -Destination WinTools.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: WinTools-windows-x64
+          path: WinTools.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: WinTools-windows-x64
+
+      - name: Publish WinTools.exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ./WinTools.exe \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "WinTools $GITHUB_REF_NAME" \
+            --notes '适用于 Windows 10 和 Windows 11 64 位系统。下载 WinTools.exe 即可运行。' \
+            --generate-notes
