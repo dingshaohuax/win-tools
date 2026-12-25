@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="92" viewBox="0 0 104 92">
+  <defs>
+    <linearGradient id="tile" x1=".24" y1="0" x2=".78" y2="1">
+      <stop stop-color="#64deff"/><stop offset=".45" stop-color="#2698ff"/><stop offset="1" stop-color="#3856ef"/>
+    </linearGradient>
+    <linearGradient id="cur" x1=".45" y1=".5" x2=".7" y2="1">
+      <stop stop-color="white"/><stop offset="1" stop-color="#c3e8ff"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="47" cy="82" rx="40" ry="4" fill="#cee2ff" opacity=".6"/>
+  <g transform="rotate(-9 48 45)">
+    <rect x="16" y="9" width="67" height="68" rx="16" fill="#254fd7"/>
+    <rect x="16" y="6" width="67" height="68" rx="16" fill="url(#tile)"/>
+    <path d="M17 36V22a15 15 0 0 1 15-15h34" fill="none" stroke="#93f5ff" stroke-width="1.5"/>
+    <path fill="#164acf" opacity=".5" d="m40 25 30 23-14 1 5 14-9 4-6-15-10 7z"/>
+    <path d="M39 24a1.7 1.7 0 0 1 2.6-1.4l29 20a1.6 1.6 0 0 1-.8 3l-13.7.9 5.6 13.2-8.7 3.7-5.8-14.2-10 8z" fill="url(#cur)"/>
+  </g>
+  <rect x="3" y="51" width="34" height="34" rx="8" fill="#628feb" opacity=".3"/>
+  <rect x="3" y="49" width="34" height="33" rx="8" fill="white" stroke="#bfdcff"/>
+  <path d="M9 74q1-14 13-14v-5l10 9-10 8v-5q-9-1-13 7" fill="#256be9"/>
+  <path d="M93 16q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9" fill="#5cbbff"/>
+</svg>
