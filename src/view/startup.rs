@@ -205,25 +205,7 @@ impl View {
                 ),
                 true,
             );
-            let fill = match (enabled, hot) {
-                (true, true) => "#134cbb",
-                (true, false) => "#2269eb",
-                (false, true) => "#8496af",
-                (false, false) => "#b1bfd2",
-            };
-            self.canvas.center(
-                [618, y, 66, 49],
-                state,
-                14,
-                if enabled { BLUE } else { MUTED },
-            );
-            self.canvas.panel([693, y + 13, 46, 24], 12, fill, "none");
-            self.canvas.panel(
-                [if enabled { 718 } else { 696 }, y + 16, 18, 18],
-                9,
-                "white",
-                "none",
-            );
+            self.switch(y + 25, state, enabled, hot);
         }
     }
 }

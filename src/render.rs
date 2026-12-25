@@ -356,6 +356,88 @@ mod tests {
     }
 
     #[test]
+    fn network_readback_patches_the_switch_and_link_without_changing_the_other_row() {
+        use win_tools::network::{Adapter, Kind};
+        let draw = |model: &Model| View::build(model, Interaction::default()).canvas;
+        for scale in [Scale(1.0), Scale(1.25), Scale(1.5)] {
+            let mut model = crate::view::tests::mock(Page::Network);
+            model.network = Ok(vec![
+                Adapter {
+                    kind: Kind::Wired,
+                    id: 1.into(),
+                    name: "测试以太网".into(),
+                    enabled: Some(true),
+                    connected: true,
+                },
+                Adapter {
+                    kind: Kind::Wireless,
+                    id: 2.into(),
+                    name: "测试 Wi-Fi".into(),
+                    enabled: Some(true),
+                    connected: false,
+                },
+            ]);
+            let mut original = draw(&model);
+            let display = std::mem::take(&mut original.display);
+            let frame = original.finish(scale).unwrap();
+            let wired = &mut model.network.as_mut().unwrap()[0];
+            wired.enabled = Some(false);
+            wired.connected = false;
+            let next = draw(&model);
+            let dirty = display.changes(&next.display);
+            assert!(!dirty.is_empty());
+            assert!(dirty.iter().all(|[_, y, _, h]| *y >= 126 && y + h <= 270));
+            next.patch(&frame, scale, &dirty).unwrap();
+            let full = draw(&model).finish(scale).unwrap();
+            assert!(
+                snapshot(&frame, scale).data() == snapshot(&full, scale).data(),
+                "scale {}, dirty {dirty:?}",
+                scale.0
+            );
+        }
+    }
+
+    #[test]
+    fn file_display_switches_patch_only_their_own_row_at_each_scale() {
+        use win_tools::files::Settings;
+        let draw = |model: &Model| View::build(model, Interaction::default()).canvas;
+        for scale in [Scale(1.0), Scale(1.25), Scale(1.5)] {
+            let mut model = crate::view::tests::mock(Page::Files);
+            let mut original = draw(&model);
+            let mut display = std::mem::take(&mut original.display);
+            let frame = original.finish(scale).unwrap();
+            for (show_hidden, show_extensions, top) in [
+                (true, false, 126),
+                (true, true, 271),
+                (false, true, 126),
+                (false, false, 271),
+            ] {
+                model.files = Ok(Settings {
+                    show_hidden,
+                    show_extensions,
+                });
+                let mut next = draw(&model);
+                let dirty = display.changes(&next.display);
+                assert!(!dirty.is_empty());
+                assert!(
+                    dirty
+                        .iter()
+                        .all(|[_, y, _, h]| *y >= top && y + h <= top + 145),
+                    "unrelated area invalidated: {dirty:?}"
+                );
+                display = std::mem::take(&mut next.display);
+                next.patch(&frame, scale, &dirty).unwrap();
+                let full = draw(&model).finish(scale).unwrap();
+                assert!(
+                    snapshot(&frame, scale).data() == snapshot(&full, scale).data(),
+                    "scale {}, hidden {show_hidden}, extensions {show_extensions}, dirty {dirty:?}",
+                    scale.0
+                );
+            }
+        }
+    }
+
+    #[test]
     fn hiding_and_restoring_one_pc_entry_repaints_only_its_controls() {
         use win_tools::{arrows::ArrowState, namespace::Entry};
         let draw = |model: &Model| View::build(model, Interaction::default()).canvas;
@@ -376,6 +458,8 @@ mod tests {
                     })
                     .collect()),
                 startup: Ok(Vec::new()),
+                files: Ok(Default::default()),
+                network: Ok(Vec::new()),
                 notice: None,
                 busy: false,
             };
@@ -530,8 +614,13 @@ mod tests {
             ("entries", Page::Entries(0)),
             ("startup", Page::Startup(crate::view::Filter::All, 0)),
             ("enabled", Page::Startup(crate::view::Filter::Enabled, 0)),
+            ("files", Page::Files),
+            ("network", Page::Network),
         ] {
-            let model = Model::read(page);
+            let mut model = Model::read(page);
+            if page == Page::Network {
+                model.network = win_tools::network::scan();
+            }
             for scale in [1.0, 1.25, 1.5] {
                 let view = View::build(&model, Interaction::default());
                 let frame = view.canvas.finish(Scale(scale)).unwrap();

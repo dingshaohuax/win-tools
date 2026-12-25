@@ -1,6 +1,6 @@
 //! Only the requested write goes through UAC. Neither paths nor registry values
 //! are accepted on the command line. The elevated process repeats discovery.
-use crate::{arrows, namespace, startup};
+use crate::{arrows, files, namespace, network, startup};
 use std::{
     collections::HashSet,
     io,
@@ -8,6 +8,7 @@ use std::{
     os::windows::ffi::OsStrExt,
     ptr::{null, null_mut},
 };
+use windows::core::GUID;
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -24,6 +25,7 @@ pub enum Target {
     Entries(Vec<String>),
     Startup(String),
     DisableAllStartup(Vec<String>),
+    Network(network::Kind, Vec<GUID>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +59,14 @@ impl Request {
             Target::Entries(ids) => format!("entries {}", ids.join(" ")),
             Target::Startup(id) => format!("startup {id}"),
             Target::DisableAllStartup(ids) => format!("startup-all {}", ids.join(" ")),
+            Target::Network(kind, ids) => {
+                let group = match kind {
+                    network::Kind::Wired => "wired",
+                    network::Kind::Wireless => "wireless",
+                };
+                let ids = ids.iter().map(|id| format!("{id:?}")).collect::<Vec<_>>();
+                format!("network {group} {}", ids.join(" "))
+            }
         };
         format!("--apply {user} {change} {target}")
     }
@@ -70,6 +80,24 @@ impl Request {
         }
         let target = match target.as_str() {
             "arrow" if ids.is_empty() => Target::Arrow,
+            "network" => {
+                let [group, ids @ ..] = ids else {
+                    return Err("缺少网卡类型。".into());
+                };
+                let kind = match group.as_str() {
+                    "wired" => network::Kind::Wired,
+                    "wireless" => network::Kind::Wireless,
+                    _ => return Err("网卡类型无效。".into()),
+                };
+                let ids = ids
+                    .iter()
+                    .map(|s| GUID::try_from(s.as_str()).map_err(|_| "网卡标识无效。"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if ids.is_empty() || !ids.windows(2).all(|w| w[0].to_u128() < w[1].to_u128()) {
+                    return Err("网卡列表无效。".into());
+                }
+                Target::Network(kind, ids)
+            }
             "startup"
                 if ids.len() == 1 && startup::source_for(&ids[0]).is_some_and(|s| s.machine()) =>
             {
@@ -102,6 +130,7 @@ impl Request {
         match &self.target {
             Target::Arrow if self.hide => arrows::hide(),
             Target::Arrow => arrows::restore(),
+            Target::Network(kind, ids) => network::set_enabled(*kind, ids, !self.hide),
             Target::Startup(id) => startup::set_disabled(id, self.hide),
             Target::DisableAllStartup(ids) => startup::disable_all(ids),
             Target::Entries(ids) => {
@@ -263,6 +292,29 @@ pub fn execute(request: &Request, admin: bool, owner: usize) -> Result<Outcome, 
     }
 }
 
+/// File visibility is per-user. This path never goes through the UAC helper.
+pub fn set_file_display(setting: files::Setting, show: bool) -> Result<Outcome, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    };
+    let _lock = WriteLock::acquire()?;
+    files::set(setting, show)?;
+    // Invalidate Explorer's cached folder options without closing windows.
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            w!("ShellState") as LPARAM,
+            SMTO_ABORTIFHUNG,
+            200,
+            null_mut(),
+        );
+    }
+    refresh_folder(&windows::Win32::UI::Shell::FOLDERID_Desktop);
+    Ok(Outcome::Completed)
+}
+
 pub fn refresh_shell() {
     // Never force-close Explorer or the user's open folder windows.
     unsafe {
@@ -278,20 +330,24 @@ pub fn refresh_shell() {
 /// A namespace change belongs to This PC. Do not flush the desktop's icon
 /// cache or broadcast a system-wide file association change for a single row.
 pub fn refresh_computer() {
+    refresh_folder(&windows::Win32::UI::Shell::FOLDERID_ComputerFolder);
+}
+
+fn refresh_folder(folder: &windows::core::GUID) {
     use windows::Win32::UI::Shell as shell;
     unsafe {
         let hr = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
         if hr < 0 {
             return;
         }
-        if let Ok(pc) = shell::SHGetKnownFolderIDList(&shell::FOLDERID_ComputerFolder, 0, None) {
+        if let Ok(pidl) = shell::SHGetKnownFolderIDList(folder, 0, None) {
             shell::SHChangeNotify(
                 shell::SHCNE_UPDATEDIR,
                 shell::SHCNF_IDLIST | shell::SHCNF_FLUSHNOWAIT,
-                Some(pc.cast()),
+                Some(pidl.cast()),
                 None,
             );
-            CoTaskMemFree(pc.cast());
+            CoTaskMemFree(pidl.cast());
         }
         CoUninitialize();
     }
@@ -306,6 +362,11 @@ mod tests {
         let user = user_id().unwrap();
         for target in [
             Target::Arrow,
+            Target::Network(network::Kind::Wired, vec![GUID::from_u128(1)]),
+            Target::Network(
+                network::Kind::Wireless,
+                vec![GUID::from_u128(1), GUID::from_u128(2)],
+            ),
             Target::Entries(vec!["{679F137C-3162-45DA-BE3C-2F9C3D093F64}".into()]),
             Target::Startup("1aabbccdd11223344".into()),
             Target::DisableAllStartup(vec![
@@ -322,7 +383,7 @@ mod tests {
                 .map(String::from)
                 .collect();
             assert_eq!(Request::parse(&args, &user).unwrap(), request);
-            if !matches!(request.target, Target::Arrow) {
+            if !matches!(request.target, Target::Arrow | Target::Network(..)) {
                 assert!(Request::parse(&args, "other").is_err());
             }
         }
@@ -330,6 +391,12 @@ mod tests {
             "--apply u restore entries ..\\Shell",
             "--apply u hide arrow extra",
             "--apply u erase arrow",
+            "--apply u hide network",
+            "--apply u restore network wireless",
+            "--apply u hide network all 679F137C-3162-45DA-BE3C-2F9C3D093F64",
+            "--apply u hide network wired Ethernet",
+            "--apply u hide network wired 679F137C-3162-45DA-BE3C-2F9C3D093F64 extra",
+            "--apply u restore network wireless 679F137C-3162-45DA-BE3C-2F9C3D093F64 679F137C-3162-45DA-BE3C-2F9C3D093F64",
             "--apply u hide entries",
             "--apply u hide startup C:\\Temp\\app.exe",
             "--apply u restore startup 0aabbccdd11223344",

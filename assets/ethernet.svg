@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="92" viewBox="0 0 104 92">
+  <defs>
+    <linearGradient id="plugShell" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#f3ffff"/><stop offset=".48" stop-color="#a8eaff"/><stop offset="1" stop-color="#55b4fc"/>
+    </linearGradient>
+    <linearGradient id="plugBoot" x1="0" y1=".3" x2="1" y2=".6">
+      <stop stop-color="#38d6ff"/><stop offset=".52" stop-color="#218cff"/><stop offset="1" stop-color="#2e5ae2"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="43" cy="82" rx="36" ry="4" fill="#c5ddff" opacity=".7"/>
+  <path d="M45 56Q33 83 13 75" fill="none" stroke="#2458d4" stroke-width="13" stroke-linecap="round"/>
+  <path d="M43 55Q30 79 12 73" fill="none" stroke="#329dfd" stroke-width="8" stroke-linecap="round"/>
+  <g transform="rotate(33 52 45)">
+    <rect x="30" y="10" width="45" height="39" rx="5" fill="#417cce"/>
+    <rect x="29" y="10" width="44" height="36" rx="5" fill="url(#plugShell)" stroke="#66b6f5" stroke-width="2"/>
+    <rect x="32" y="13" width="38" height="17" rx="2" fill="#3064b3"/>
+    <path d="M35 13V26M39.5 13V26M44 13V26M48.5 13V26M53 13V26M57.5 13V26M62 13V26M66.5 13V26" stroke="#ffca51" stroke-width="3"/>
+    <path d="M34 35H68" stroke="white" stroke-width="3" stroke-linecap="round"/>
+    <path d="M27 45H77V53Q77 57 73 59L66 63V69Q66 73 62 73H42Q38 73 38 69V63L31 59Q27 57 27 53Z" fill="#204cbf"/>
+    <path d="M27 46Q27 41 32 41H72Q77 41 77 46V51Q77 55 73 57L66 61V66Q66 70 62 70H42Q38 70 38 66V61L31 57Q27 55 27 51Z" fill="url(#plugBoot)"/>
+    <path d="M29 45Q30 42 34 42H64" fill="none" stroke="#9defff" stroke-width="2"/>
+    <path d="M39 51H65M44 59H60" stroke="#114dbf" opacity=".65" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+</svg>

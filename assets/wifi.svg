@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="92" viewBox="0 0 104 92">
+  <defs>
+    <linearGradient id="wifiWaves" gradientUnits="userSpaceOnUse" x1="40" y1="9" x2="60" y2="75">
+      <stop stop-color="#36dbe9"/><stop offset=".47" stop-color="#159fff"/><stop offset="1" stop-color="#3059ea"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="52" cy="83" rx="24" ry="3" fill="#c2dafe" opacity=".7"/>
+  <g fill="none" stroke-linecap="round" stroke-width="11">
+    <path d="M11 32Q52 -1 93 32M24 45Q52 22 80 45M37 58Q52 45 67 58" stroke="#2266c6"/>
+    <path d="M11 29Q52 -4 93 29M24 42Q52 19 80 42M37 55Q52 42 67 55" stroke="url(#wifiWaves)"/>
+    <path d="M10 25Q28 10 50 9" stroke="#8ffaff" stroke-width="2"/>
+  </g>
+  <circle cx="52" cy="73" r="8" fill="#2247bd"/>
+  <circle cx="52" cy="70" r="8" fill="url(#wifiWaves)"/>
+</svg>

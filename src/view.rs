@@ -1,5 +1,7 @@
 //! Logical layout and user actions. Every interactive area maps to a native
 //! button, so keyboard navigation and accessibility names work without a mouse.
+mod files;
+mod network;
 mod startup;
 use crate::{
     actions::{Request, Target},
@@ -8,6 +10,7 @@ use crate::{
     render::{Box2D, Canvas, HEIGHT, WIDTH},
 };
 pub use startup::Filter;
+use win_tools::files::{Setting, Settings};
 
 const INK: u32 = 0x172844;
 const MUTED: u32 = 0x566982;
@@ -18,6 +21,8 @@ const SKY: &str = include_str!("../assets/sky.svg");
 const SHORTCUT: &str = include_str!("../assets/shortcut.svg");
 const COMPUTER: &str = include_str!("../assets/computer.svg");
 const STARTUP: &str = include_str!("../assets/startup.svg");
+const FILES: &str = include_str!("../assets/files.svg");
+const NETWORK: &str = include_str!("../assets/network.svg");
 const NEXT: &str = r##"<path d="M4 12h15m-6-6 6 6-6 6" fill="none" stroke="#286eea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"##;
 const BACK: &str = r##"<path d="M20 12H4m7-7-7 7 7 7" fill="none" stroke="#22446d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"##;
 const REFRESH: &str = r##"<path d="M20 10a8 8 0 1 0-1 7m1-13v6h-6" fill="none" stroke="#356199" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>"##;
@@ -30,11 +35,16 @@ pub enum Page {
     Arrows,
     Entries(usize),
     Startup(Filter, usize),
+    Files,
+    Network,
 }
 
 impl Page {
-    pub fn is_list(self) -> bool {
-        matches!(self, Self::Entries(_) | Self::Startup(..))
+    pub fn updates_in_place(self) -> bool {
+        matches!(
+            self,
+            Self::Entries(_) | Self::Startup(..) | Self::Files | Self::Network
+        )
     }
 }
 
@@ -42,10 +52,11 @@ impl Page {
 pub enum Action {
     Open(Page),
     Refresh,
-    Apply(Request, bool), // whether any of the targeted registrations requires UAC
+    Apply(Request, bool), // whether the operation requires UAC
     Error(String),
     Details(String),
     CloseStartup,
+    SetDisplay(Setting, bool),
 }
 
 pub struct Model {
@@ -54,6 +65,8 @@ pub struct Model {
     pub shell_predates_change: bool,
     pub entries: Result<Vec<Entry>, String>,
     pub startup: Result<Vec<win_tools::startup::Entry>, String>,
+    pub files: Result<Settings, String>,
+    pub network: Result<Vec<win_tools::network::Adapter>, String>,
     pub notice: Option<&'static str>,
     pub busy: bool,
 }
@@ -74,6 +87,13 @@ impl Model {
             } else {
                 Ok(vec![])
             },
+            files: if matches!(page, Page::Home | Page::Files) {
+                win_tools::files::read()
+            } else {
+                Ok(Settings::default())
+            },
+            // WMI discovery runs on the worker when the network page opens.
+            network: Ok(vec![]),
             notice: None,
             busy: false,
         };
@@ -139,9 +159,11 @@ impl Button {
                 (Target::Startup(left), Target::Startup(right)) => left == right,
                 (Target::Entries(_), Target::Entries(_)) => self.entry_id == next.entry_id,
                 (Target::DisableAllStartup(_), Target::DisableAllStartup(_)) => true,
+                (Target::Network(a, _), Target::Network(b, _)) => a == b,
                 _ => a.target == b.target,
             },
             (Action::Details(a), Action::Details(b)) => a == b,
+            (Action::SetDisplay(a, _), Action::SetDisplay(b, _)) => a == b,
             (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
         }
     }
@@ -180,6 +202,14 @@ impl View {
             Page::Startup(filter, index) => {
                 view.startup_page(&model.startup, filter, index);
                 "两个按钮都适用于全部分类和分页。点击应用名称可查看程序路径。"
+            }
+            Page::Files => {
+                view.files_page(&model.files);
+                "设置仅对当前用户生效。若文件夹显示未更新，请在资源管理器中按 F5。"
+            }
+            Page::Network => {
+                view.network_page(&model.network);
+                "更改需要管理员权限，对所有用户生效。关闭网卡会断开相应的网络连接。"
             }
         };
         view.footer(model, tip);
@@ -269,12 +299,34 @@ impl View {
             .label([697, 435, 66, 36], "刷新状态", 14, 0x36577e);
     }
 
+    fn switch(&mut self, y: i32, state: &str, on: bool, hot: bool) {
+        let fill = match (on, hot) {
+            (true, true) => "#134cbb",
+            (true, false) => "#2269eb",
+            (false, true) => "#8496af",
+            (false, false) => "#b1bfd2",
+        };
+        self.canvas.center(
+            [618, y - 25, 66, 49],
+            state,
+            14,
+            if on { BLUE } else { MUTED },
+        );
+        self.canvas.panel([693, y - 12, 46, 24], 12, fill, "none");
+        self.canvas.panel(
+            [if on { 718 } else { 696 }, y - 9, 18, 18],
+            9,
+            "white",
+            "none",
+        );
+    }
+
     fn home(&mut self, model: &Model) {
         self.canvas.illustration([0, 0, 800, 246], 1.0, SKY);
         self.canvas.label([38, 38, 350, 50], "系统工具箱", -32, INK);
         self.canvas.label(
             [40, 89, 440, 28],
-            "管理 Windows 桌面、资源管理器和自启应用",
+            "管理 Windows 桌面、文件、自启应用和网络",
             15,
             MUTED,
         );
@@ -306,9 +358,18 @@ impl View {
             }
             Err(_) => ("读取失败".into(), "#dd823f"),
         };
-        for (x, page, icon, title, description, status, dot) in [
+        let (file_status, file_color) = match &model.files {
+            Ok(settings) => {
+                let count = u8::from(settings.show_hidden) + u8::from(settings.show_extensions);
+                (format!("已开启 {count} / 2 项"), "#8960e9")
+            }
+            Err(_) => ("读取失败".into(), "#dd823f"),
+        };
+        for (x, y, width, page, icon, title, description, status, dot) in [
             (
                 36,
+                142,
+                354,
                 Page::Arrows,
                 SHORTCUT,
                 "快捷方式小箭头",
@@ -317,7 +378,9 @@ impl View {
                 arrow_color,
             ),
             (
-                284,
+                410,
+                142,
+                354,
                 Page::Entries(0),
                 COMPUTER,
                 "此电脑快捷入口",
@@ -326,7 +389,9 @@ impl View {
                 entry_color,
             ),
             (
-                532,
+                36,
+                288,
+                230,
                 Page::Startup(Filter::All, 0),
                 STARTUP,
                 "第三方软件自启",
@@ -334,8 +399,30 @@ impl View {
                 &startup_status,
                 startup_color,
             ),
+            (
+                285,
+                288,
+                230,
+                Page::Files,
+                FILES,
+                "文件显示管理",
+                "显示隐藏文件和文件扩展名",
+                &file_status,
+                file_color,
+            ),
+            (
+                534,
+                288,
+                230,
+                Page::Network,
+                NETWORK,
+                "网络管理",
+                "启用或禁用有线和无线网卡",
+                "需管理员权限",
+                "#159cff",
+            ),
         ] {
-            let area = [x, 148, 232, 268];
+            let area = [x, y, width, 128];
             let hot = self.control(
                 area,
                 &format!("{title}，{status}"),
@@ -343,22 +430,39 @@ impl View {
                 true,
             );
             self.card(area, hot);
-            self.canvas.illustration([x + 20, 168, 104, 92], 0.98, icon);
-            self.canvas.label([x + 22, 268, 193, 35], title, -20, INK);
-            self.canvas
-                .label([x + 22, 308, 193, 23], description, 14, MUTED);
-            self.canvas
-                .panel([x + 22, 351, 188, 1], 0, "#e9eff6", "none");
-            self.canvas.panel([x + 22, 381, 8, 8], 4, dot, "none");
-            self.canvas
-                .label([x + 38, 368, 138, 34], status, 14, 0x435c7b);
+            let left = if width == 230 {
+                self.canvas
+                    .illustration([x + 15, y + 10, 104, 92], 0.48, icon);
+                self.canvas
+                    .label([x + 73, y + 16, 149, 32], title, -19, INK);
+                x + 20
+            } else {
+                self.canvas
+                    .illustration([x + 15, y + 25, 104, 92], 0.82, icon);
+                self.canvas
+                    .label([x + 114, y + 16, 192, 32], title, -19, INK);
+                x + 114
+            };
+            self.canvas.label(
+                [left, y + 52, x + width - left - 12, 25],
+                description,
+                14,
+                MUTED,
+            );
+            self.canvas.panel([left + 1, y + 92, 8, 8], 4, dot, "none");
+            self.canvas.label(
+                [left + 17, y + 82, x + width - left - 68, 28],
+                status,
+                13,
+                0x435c7b,
+            );
             self.canvas.panel(
-                [x + 178, 369, 32, 32],
-                16,
+                [x + width - 48, y + 81, 30, 30],
+                15,
                 if hot { "#d9eaff" } else { "#eff5ff" },
                 "none",
             );
-            self.canvas.art(x + 182, 373, 1.0, NEXT);
+            self.canvas.art(x + width - 44, y + 85, 0.92, NEXT);
         }
     }
 
@@ -681,16 +785,53 @@ impl View {
 pub(crate) mod tests {
     use super::*;
 
-    fn mock(page: Page) -> Model {
+    pub(crate) fn mock(page: Page) -> Model {
         Model {
             page,
             arrow: Ok(ArrowState::Default),
             shell_predates_change: false,
             entries: Ok(Vec::new()),
             startup: Ok(Vec::new()),
+            files: Ok(Settings::default()),
+            network: Ok(vec![]),
             busy: false,
             notice: None,
         }
+    }
+
+    #[test]
+    fn file_display_switches_only_toggle_their_own_option() {
+        let mut model = mock(Page::Files);
+        let switches = |model: &Model| {
+            View::build(model, Interaction::default())
+                .buttons
+                .into_iter()
+                .filter_map(|button| match button.action {
+                    Action::SetDisplay(setting, show) if button.enabled => Some((setting, show)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for show_hidden in [false, true] {
+            for show_extensions in [false, true] {
+                model.files = Ok(Settings {
+                    show_hidden,
+                    show_extensions,
+                });
+                assert_eq!(
+                    switches(&model),
+                    [
+                        (Setting::Hidden, !show_hidden),
+                        (Setting::Extensions, !show_extensions),
+                    ]
+                );
+            }
+        }
+        model.busy = true;
+        assert!(switches(&model).is_empty());
+        model.busy = false;
+        model.files = Err("拒绝访问".into());
+        assert!(switches(&model).is_empty());
     }
 
     pub(crate) fn startup_fixture() -> Model {
@@ -719,6 +860,54 @@ pub(crate) mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn network_switches_follow_administrative_state_and_require_elevation() {
+        use win_tools::network::{Adapter, Kind::*};
+        let mut model = mock(Page::Network);
+        let device = |kind, id: u128, enabled| Adapter {
+            kind,
+            id: id.into(),
+            name: "测试设备".into(),
+            enabled,
+            connected: false,
+        };
+        let toggle = |kind, id: u128, hide| {
+            (
+                Request {
+                    target: Target::Network(kind, vec![id.into()]),
+                    hide,
+                },
+                true,
+            )
+        };
+        assert!(requests(&model).is_empty());
+        for wired in [false, true] {
+            for wireless in [false, true] {
+                model.network = Ok(vec![
+                    device(Wireless, 2, Some(wireless)),
+                    device(Wired, 1, Some(wired)),
+                ]);
+                assert_eq!(
+                    requests(&model),
+                    [toggle(Wired, 1, wired), toggle(Wireless, 2, wireless)]
+                );
+            }
+        }
+        model.network = Ok(vec![device(Wireless, 2, Some(false))]);
+        assert_eq!(requests(&model), [toggle(Wireless, 2, false)]);
+        model.busy = true;
+        assert!(requests(&model).is_empty());
+        model.busy = false;
+        model
+            .network
+            .as_mut()
+            .unwrap()
+            .push(device(Wireless, 3, None));
+        assert!(requests(&model).is_empty());
+        model.network = Err("读取失败".into());
+        assert!(requests(&model).is_empty());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::{
     ptr::{null, null_mut},
     sync::mpsc,
 };
-use win_tools::{explorer, namespace, running, startup};
+use win_tools::{explorer, namespace, network, running, startup};
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -199,11 +199,14 @@ fn position(hwnd: HWND, center: bool) -> Scale {
 }
 
 type Report = (Result<Outcome, String>, &'static str);
-type Completion = (Report, Option<EntryPatch>);
+type Completion = (Report, Option<Patch>);
 
-struct EntryPatch {
-    ids: Vec<String>,
-    rows: Vec<namespace::Entry>,
+enum Patch {
+    Entries {
+        ids: Vec<String>,
+        rows: Vec<namespace::Entry>,
+    },
+    Network(Result<Vec<network::Adapter>, String>),
 }
 
 // A batch can partially succeed. Read affected IDs on the interactive
@@ -214,7 +217,7 @@ fn entry_result(ids: Vec<String>, report: Report) -> Completion {
     }
     actions::refresh_computer();
     match namespace::scan_selected(&ids) {
-        Ok(rows) => (report, Some(EntryPatch { ids, rows })),
+        Ok(rows) => (report, Some(Patch::Entries { ids, rows })),
         Err(error) => {
             let message = match report.0 {
                 Err(original) => format!("{original}\n\n{error}"),
@@ -222,6 +225,22 @@ fn entry_result(ids: Vec<String>, report: Report) -> Completion {
             };
             ((Err(message), ""), None)
         }
+    }
+}
+
+fn confirm_disconnect(hwnd: HWND, kind: network::Kind, count: usize) -> bool {
+    let name = kind.name();
+    let body = format!(
+        "确定要关闭{name}网络吗？\n\n这会禁用 {count} 块{name}网卡，断开所有用户在这些网卡上的连接。远程桌面和正在进行的下载可能会中断。"
+    );
+    let text: Vec<_> = body.encode_utf16().chain([0]).collect();
+    unsafe {
+        MessageBoxW(
+            hwnd,
+            text.as_ptr(),
+            w!("关闭网络连接"),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
     }
 }
 
@@ -287,6 +306,15 @@ fn apply_settings(
     mut read_arrow: impl FnMut() -> Result<ArrowState, String>,
     restart: impl FnOnce() -> Result<(), String>,
 ) -> Report {
+    if let Target::Network(kind, _) = request.target {
+        let notice = match (kind, request.hide) {
+            (network::Kind::Wired, true) => "已关闭有线网络。",
+            (network::Kind::Wired, false) => "已开启有线网卡。可稍后按 F5 查看连接状态。",
+            (network::Kind::Wireless, true) => "已关闭无线网络。",
+            (network::Kind::Wireless, false) => "已开启无线网卡。可稍后按 F5 查看连接状态。",
+        };
+        return (save(), notice);
+    }
     if matches!(request.target, Target::DisableAllStartup(_)) {
         return (save(), "已禁用全部可管理的自启项。当前运行的应用不受影响。");
     }
@@ -493,13 +521,31 @@ impl Window {
     }
 
     fn open(&mut self, page: Page, notice: Option<&'static str>) -> Result<(), String> {
-        let same_list = matches!(
+        if page == Page::Network {
+            let entering = self.model.page != page;
+            if entering {
+                self.model.page = page;
+                self.model.network = Ok(vec![]);
+            }
+            self.model.busy = true;
+            self.model.notice = Some("正在读取网卡状态…");
+            self.repaint(entering)?;
+            return self.work(move |_| {
+                (
+                    (Ok(Outcome::Completed), notice.unwrap_or_default()),
+                    Some(Patch::Network(network::scan())),
+                )
+            });
+        }
+        let update_in_place = matches!(
             (self.model.page, page),
-            (Page::Startup(..), Page::Startup(..)) | (Page::Entries(_), Page::Entries(_))
+            (Page::Startup(..), Page::Startup(..))
+                | (Page::Entries(_), Page::Entries(_))
+                | (Page::Files, Page::Files)
         );
         self.model = Model::read(page);
         self.model.notice = notice;
-        self.repaint(!same_list)
+        self.repaint(!update_in_place)
     }
 
     fn navigate_startup(
@@ -516,9 +562,9 @@ impl Window {
         operation: impl FnOnce(usize) -> Completion + Send + 'static,
     ) -> Result<(), String> {
         BUSY.set(true);
-        // Serialize list writes without disabling or recreating the page
+        // Serialize writes without disabling or recreating the page
         // during a short operation. The final state is painted once on DONE.
-        if !self.model.page.is_list() {
+        if !self.model.page.updates_in_place() {
             self.model.busy = true;
             self.model.notice = None;
             self.repaint(false)?;
@@ -560,6 +606,18 @@ impl Window {
             Action::Open(page) => self.open(page, None)?,
             Action::Refresh => self.open(self.model.page, Some("已刷新当前状态"))?,
             Action::Error(error) => alert(self.hwnd, &error),
+            Action::SetDisplay(setting, show) => {
+                self.work(move |_| {
+                    let result = actions::set_file_display(setting, show);
+                    (
+                        (
+                            result,
+                            "文件显示设置已保存。若文件夹显示未更新，请在资源管理器中按 F5。",
+                        ),
+                        None,
+                    )
+                })?;
+            }
             Action::CloseStartup => {
                 let ids: Vec<_> = self
                     .model
@@ -592,6 +650,14 @@ impl Window {
                 }
             }
             Action::Apply(request, admin) => {
+                if let Target::Network(kind, ids) = &request.target {
+                    if request.hide && !confirm_disconnect(self.hwnd, *kind, ids.len()) {
+                        return Ok(());
+                    }
+                    self.model.busy = true;
+                    self.model.notice = Some("正在更改网卡状态，请稍候…");
+                    self.repaint(false)?;
+                }
                 if matches!(self.model.page, Page::Startup(..)) {
                     self.pending = Some(request.clone());
                 }
@@ -616,6 +682,7 @@ impl Window {
                     );
                     match request.target {
                         Target::Entries(ids) => entry_result(ids, report),
+                        Target::Network(..) => (report, Some(Patch::Network(network::scan()))),
                         _ => (report, None),
                     }
                 })?;
@@ -625,8 +692,13 @@ impl Window {
     }
 
     fn finish_job(&mut self, (report, patch): Completion) -> Result<(), String> {
-        if let Some(patch) = patch {
-            self.model.merge_entries(&patch.ids, patch.rows);
+        match patch {
+            Some(Patch::Entries { ids, rows }) => self.model.merge_entries(&ids, rows),
+            Some(Patch::Network(adapters)) => {
+                self.model.network = adapters;
+                self.model.busy = false;
+            }
+            None => {}
         }
         self.complete(report)
     }
@@ -637,6 +709,8 @@ impl Window {
             actions::refresh_shell();
         }
         let tip = match &result {
+            _ if self.model.page == Page::Network && self.model.network.is_err() => None,
+            Ok(Outcome::Completed) if notice.is_empty() => None,
             Ok(Outcome::Completed) => Some(notice),
             Ok(Outcome::Unchanged) => Some("设置没有变化，无需重启资源管理器。"),
             Ok(Outcome::Cancelled) => Some("操作已取消"),
@@ -656,7 +730,10 @@ impl Window {
                 _ => {}
             }
         }
-        if self.model.page.is_list() {
+        if self.model.page == Page::Files {
+            self.model.files = win_tools::files::read();
+        }
+        if self.model.page.updates_in_place() {
             self.model.notice = tip;
             self.repaint(false)?;
         } else {
@@ -834,7 +911,7 @@ mod tests {
             .unwrap();
         window.input.focused = Some(i);
         window.repaint(false).unwrap();
-        let patch = |rows: Vec<Entry>| EntryPatch {
+        let patch = |rows: Vec<Entry>| Patch::Entries {
             ids: rows.iter().map(|e| e.id.clone()).collect(),
             rows,
         };
@@ -980,6 +1057,26 @@ mod tests {
     }
 
     #[test]
+    fn network_changes_never_refresh_the_shell_or_restart_explorer() {
+        for kind in [network::Kind::Wired, network::Kind::Wireless] {
+            for hide in [true, false] {
+                let (result, notice) = apply_settings(
+                    &Request {
+                        target: Target::Network(kind, vec![1.into()]),
+                        hide,
+                    },
+                    || Ok(Outcome::Completed),
+                    || panic!("unrelated arrow read"),
+                    || panic!("unexpected Explorer restart"),
+                );
+                assert!(matches!(result, Ok(Outcome::Completed)));
+                assert!(notice.contains(kind.name()));
+                assert!(notice.contains(if hide { "关闭" } else { "开启" }));
+            }
+        }
+    }
+
+    #[test]
     fn startup_does_not_read_arrow_settings_or_restart_explorer() {
         let batch = Request {
             target: Target::DisableAllStartup(vec!["item".into()]),
@@ -1104,7 +1201,8 @@ mod tests {
     #[test]
     fn keyboard_navigates_each_tool_and_returns_home() {
         // Drive only our own key handler with a hidden, process-local window.
-        let mut window = Window::new(mpsc::channel().0).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut window = Window::new(tx).unwrap();
         let key = |window: &mut Window, code: u16| {
             let hwnd = window
                 .input
@@ -1117,11 +1215,19 @@ mod tests {
                 ..Default::default()
             };
             assert!(window.input(&msg).unwrap());
+            if BUSY.get() {
+                assert_eq!(window.model.page, Page::Network);
+                window
+                    .finish_job(rx.recv_timeout(std::time::Duration::from_secs(15)).unwrap())
+                    .unwrap();
+            }
         };
         for (index, page) in [
             Page::Arrows,
             Page::Entries(0),
             Page::Startup(crate::view::Filter::All, 0),
+            Page::Files,
+            Page::Network,
         ]
         .iter()
         .enumerate()
@@ -1134,7 +1240,9 @@ mod tests {
             key(&mut window, VK_RETURN);
             assert_eq!(window.model.page, *page);
             key(&mut window, VK_F5);
-            assert!(window.model.notice.is_some());
+            if *page != Page::Network || window.model.network.is_ok() {
+                assert!(window.model.notice.is_some());
+            }
             key(&mut window, VK_ESCAPE);
             assert_eq!(window.model.page, Page::Home);
         }

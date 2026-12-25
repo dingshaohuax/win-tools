@@ -93,6 +93,7 @@ fn isolated_registry_round_trip() {
         let _hkcu = Mapping::install(HKEY_CURRENT_USER, &user);
         let _hklm = Mapping::install(HKEY_LOCAL_MACHINE, &machine);
         verify_mappings(&name, &dir);
+        check_file_display(&user);
         check_arrows(&machine, &dir);
         check_namespace(&user, &machine);
         check_startup(&user, &machine, &dir);
@@ -129,6 +130,76 @@ fn isolated_registry_round_trip() {
     if let Err(reason) = result {
         std::panic::resume_unwind(reason);
     }
+}
+
+fn check_file_display(user: &RegKey) {
+    use win_tools::files::{Setting, read, set};
+
+    let path = format!(r"{VERSION}\Explorer\Advanced");
+    let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let state = || {
+        let settings = read().unwrap();
+        (settings.show_hidden, settings.show_extensions)
+    };
+    assert_eq!(state(), (false, false));
+    assert_eq!(
+        user.open_subkey(&path).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+
+    set(Setting::Hidden, true).unwrap();
+    let key = user
+        .open_subkey_with_flags(&path, KEY_READ | KEY_SET_VALUE)
+        .unwrap();
+    assert_eq!(state(), (true, false));
+    assert_eq!(key.get_raw_value("Hidden").unwrap(), 1u32.to_reg_value());
+    for name in ["HideFileExt", "ShowSuperHidden"] {
+        assert_eq!(
+            key.get_raw_value(name).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+    }
+
+    key.set_value("Unrelated", &"keep").unwrap();
+    for (setting, show, hidden, hide_ext, protected) in [
+        (Setting::Extensions, true, 1u32, 0u32, 1u32),
+        (Setting::Hidden, false, 2, 0, 1),
+        (Setting::Extensions, false, 2, 1, 0),
+        (Setting::Hidden, true, 1, 1, 0),
+    ] {
+        key.set_value("ShowSuperHidden", &protected).unwrap();
+        set(setting, show).unwrap();
+        assert_eq!(state(), (hidden == 1, hide_ext == 0));
+        for (name, value) in [
+            ("Hidden", hidden),
+            ("HideFileExt", hide_ext),
+            ("ShowSuperHidden", protected),
+        ] {
+            assert_eq!(key.get_raw_value(name).unwrap(), value.to_reg_value());
+        }
+        assert_eq!(
+            key.get_raw_value("Unrelated").unwrap(),
+            "keep".to_reg_value()
+        );
+    }
+
+    for (setting, name) in [
+        (Setting::Hidden, "Hidden"),
+        (Setting::Extensions, "HideFileExt"),
+    ] {
+        let before = key.get_raw_value(name).unwrap();
+        key.set_value(name, &"unexpected type").unwrap();
+        assert!(set(setting, true).is_err());
+        assert_eq!(
+            key.get_raw_value(name).unwrap(),
+            "unexpected type".to_reg_value()
+        );
+        key.set_raw_value(name, &before).unwrap();
+    }
+    assert_eq!(
+        machine.open_subkey(&path).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
 }
 
 fn check_startup(user: &RegKey, machine: &RegKey, dir: &Path) {

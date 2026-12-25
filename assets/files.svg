@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="92" viewBox="0 0 104 92">
+  <defs>
+    <linearGradient id="filesBack" x1=".15" y1="0" x2=".55" y2="1">
+      <stop stop-color="#d8e9ff"/><stop offset="1" stop-color="#90a9ff"/>
+    </linearGradient>
+    <linearGradient id="filesPage" x1=".1" y1="0" x2=".74" y2="1">
+      <stop stop-color="#ba9aff"/><stop offset=".47" stop-color="#8a62fa"/><stop offset="1" stop-color="#5143db"/>
+    </linearGradient>
+    <linearGradient id="filesFold" x1=".6" y1=".2" x2=".3" y2="1">
+      <stop stop-color="#eeeaff"/><stop offset="1" stop-color="#bbaaff"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="51" cy="82" rx="43" ry="4" fill="#d8d7ff" opacity=".65"/>
+  <g transform="rotate(-12 41 47)">
+    <rect x="13" y="17" width="56" height="62" rx="9" fill="#788ce5"/>
+    <rect x="13" y="14" width="56" height="62" rx="9" fill="url(#filesBack)"/>
+  </g>
+  <path d="M27 27h60v43q0 11-11 11H38q-11 0-11-11z" fill="#4136bf"/>
+  <path d="M27 18q0-11 11-11h27l22 22v38q0 11-11 11H38q-11 0-11-11z" fill="url(#filesPage)"/>
+  <path d="M28 32V18q0-10 10-10h26" fill="none" stroke="#dac7ff" stroke-width="1.5"/>
+  <path d="M65 9v16q0 8 8 8h14v-4z" fill="#5b40d7" opacity=".5"/>
+  <path d="M65 7v15q0 7 7 7h15z" fill="url(#filesFold)"/>
+  <path d="M34 51Q57 20 80 51Q57 82 34 51Z" fill="#402dc4" opacity=".65"/>
+  <path d="M34 49Q57 18 80 49Q57 80 34 49Z" fill="white"/>
+  <circle cx="57" cy="49" r="10.5" fill="#699fff"/>
+  <circle cx="57" cy="49" r="7.5" fill="#182e82"/>
+  <circle cx="54" cy="45" r="3" fill="white"/>
+  <path d="M94 8q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9" fill="#ae8aff"/>
+</svg>

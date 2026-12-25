@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="92" viewBox="0 0 104 92">
+  <defs>
+    <linearGradient id="routerWave" gradientUnits="userSpaceOnUse" x1="39" y1="6" x2="56" y2="43">
+      <stop stop-color="#31d6eb"/><stop offset=".52" stop-color="#159cff"/><stop offset="1" stop-color="#285ae9"/>
+    </linearGradient>
+    <linearGradient id="routerTop" x1=".32" y1="0" x2=".5" y2="1">
+      <stop stop-color="#c7faff"/><stop offset="1" stop-color="#60ceff"/>
+    </linearGradient>
+    <linearGradient id="routerFace" x1=".14" y1="0" x2=".76" y2="1">
+      <stop stop-color="#30bcff"/><stop offset=".52" stop-color="#2385ff"/><stop offset="1" stop-color="#3259df"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="52" cy="82" rx="46" ry="4" fill="#c4deff" opacity=".65"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M21 52 13 19M83 52 91 19" stroke="#2655b6" stroke-width="8"/>
+    <path d="M19 45 12.5 18M83.5 45 90 18" stroke="#538bf5" stroke-width="4"/>
+    <path d="M29 18Q52 -1 75 18M38 28Q52 16 66 28" stroke="url(#routerWave)" stroke-width="7"/>
+  </g>
+  <circle cx="52" cy="37" r="5" fill="url(#routerWave)"/>
+  <rect x="15" y="73" width="74" height="9" rx="4" fill="#204aa8"/>
+  <path d="M6 62 15 49Q17 46 23 46H81Q87 46 89 49L98 62Z" fill="url(#routerTop)"/>
+  <rect x="5" y="56" width="94" height="23" rx="8" fill="#234bbd"/>
+  <rect x="5" y="55" width="94" height="21" rx="8" fill="url(#routerFace)"/>
+  <path d="M7 59Q9 55 14 55H90Q95 55 97 59" fill="none" stroke="#b3f4ff" stroke-width="1.6"/>
+  <path d="M18 66H30" stroke="#b3fff3" stroke-width="5" stroke-linecap="round"/>
+  <g fill="white">
+    <circle cx="65" cy="66" r="2.7"/><circle cx="75" cy="66" r="2.7"/><circle cx="85" cy="66" r="2.7"/>
+  </g>
+</svg>
